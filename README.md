@@ -13,22 +13,28 @@
 
 ## Side-by-Side Comparison (Without vs With SpecMux)
 
-When a local model writes broken syntax or gets stuck in a repetition loop, standard setups waste 10+ seconds finishing dead tokens. `SpecMux` parses the stream line-by-line on CPU, aborts broken generations the millisecond an error occurs, and automatically heals the response with adjusted sampling parameters:
+`SpecMux` does not artificially overclock raw GPU `tok/s` — instead, it eliminates wasted compute time during autonomous coding runs by cutting broken syntax or repetition loops the millisecond they appear and automatically healing the response:
 
-| Without SpecMux (`Direct :8080` - 10.0s wasted on broken code) | With SpecMux (`Proxy :8081` - 1.4s abort + instant Auto-Heal) |
-| ![Without SpecMux](assets/demo_without.gif) | :---: |
- | ![With SpecMux](assets/demo_with.gif) |
+<table>
+  <tr>
+    <th align="center">Without SpecMux (<code>Direct :8080</code> — 10.0s wasted on broken code)</th>
+    <th align="center">With SpecMux (<code>Proxy :8081</code> — 1.4s error abort + Auto-Heal)</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="ССЫЛКА_НА_ГИФКУ_БЕЗ_SPECMUX" alt="Without SpecMux" width="100%"></td>
+    <td align="center"><img src="ССЫЛКА_НА_ГИФКУ_СО_SPECMUX" alt="With SpecMux" width="100%"></td>
+  </tr>
+</table>
 
-> **Note on the demo above:** In this synthetic test prompt, the user explicitly instructs the model to inject a syntax error on line 4, so the model reproduces it on the first pass and `Auto-Heal` immediately fixes it on regeneration. In real autonomous coding tasks, `Auto-Heal` catches accidental syntax errors or repetition loops mid-stream and recovers cleanly without breaking the agent loop.
+> **Note on the demo above:** In this synthetic test prompt, the user explicitly instructs the model to inject a syntax error on line 4, so the model reproduces it on the first pass and `Auto-Heal` immediately fixes it on regeneration. In real coding sessions, `Auto-Heal` catches accidental syntax errors or repetition loops mid-stream and recovers cleanly without breaking the agent loop.
 
 ## Benchmark (RTX 4060 Ti 16GB + 12-Thread CPU, Qwen4-35B-A3B)
 
-| Scenario | Direct (`:8080`) | SpecMux (`:8081`) | Speedup |
+| Scenario | Direct (`:8080`) | SpecMux (`:8081`) | Impact |
 | :--- | :---: | :---: | :---: |
-| **Live AST Kill-Switch** (aborts syntax error on line 4) | `11.32 s` | `1.41 s` | **8.02x** |
-| **KV-Mux Deduplication** (4 KB repeated tool output) | `7.52 s` | `4.36 s` | **1.72x** |
-| **Exact RAM Cache** (identical turn / workspace unchanged) | `3.10 s` | `0.2 ms` | **Zero-GPU** |
-
+| **Early Error Abort (`AST Kill-Switch`)** (line 4 syntax error) | `11.32 s` (wasted) | `1.41 s` (aborted) | **9.91 s saved (8.02x)** |
+| **Prompt Prefill (`KV-Mux` & `Context-Guard`)** (4 KB repeated tool output) | `7.52 s` | `4.36 s` | **1.72x faster prefill** |
+| **Repeated Turn Replay (`Exact-Cache`)** (identical context in RAM) | `3.10 s` | `0.2 ms` | **Zero-GPU hit** |
 ## How It Works
 
 ```text
