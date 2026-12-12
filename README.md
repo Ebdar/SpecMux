@@ -9,7 +9,7 @@
 
 `SpecMux` sits between your CLI coding agent / IDE (`127.0.0.1:8081`) and your local inference backend (`127.0.0.1:8080`), turning idle multi-core CPU threads and system RAM into a zero-VRAM (`0 MB VRAM`) co-processor for `llama.cpp`, `Strata`, `Ollama`, and `LM Studio`.
 
-![SpecMux v1.1 TUI Dashboard](assets/tui.png)
+<img width="1109" height="578" alt="image" src="https://github.com/user-attachments/assets/609ab52c-2f83-4d99-a1c5-046d6b154e0c" />
 
 ## Side-by-Side Comparison (Without vs With SpecMux)
 
