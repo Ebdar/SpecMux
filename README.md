@@ -1,4 +1,4 @@
-# SpecMux
+<img width="808" height="640" alt="without" src="https://github.com/user-attachments/assets/5b0ada5b-7b47-4ef3-a587-b63c02623a9f" /># SpecMux
 
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
 ![Version](https://img.shields.io/badge/Release-v1.1.0-brightgreen)
@@ -17,12 +17,14 @@
 
 <table>
   <tr>
-    <th align="center">Without SpecMux (<code>Direct :8080</code> — 10.0s wasted on broken code)</th>
-    <th align="center">With SpecMux (<code>Proxy :8081</code> — 1.4s error abort + Auto-Heal)</th>
+    <th align="center">Without SpecMux (<code>Direct :8080</code> — 10.0s broken output + ~11s manual retry = ~21s)</th>
+    <th align="center">With SpecMux (<code>Proxy :8081</code> — 1.4s abort + instant Auto-Heal = 11.4s working code)</th>
   </tr>
   <tr>
-    <td align="center"><img src="ССЫЛКА_НА_ГИФКУ_БЕЗ_SPECMUX" alt="Without SpecMux" width="100%"></td>
-    <td align="center"><img src="ССЫЛКА_НА_ГИФКУ_СО_SPECMUX" alt="With SpecMux" width="100%"></td>
+    <td align="center"><img src="<img width="808" height="640" alt="without" src="https://github.com/user-attachments/assets/54d93cf2-ec6d-41b9-aa58-adda59eeb757" />
+" alt="Without SpecMux" width="100%"></td>
+    <td align="center"><img src="
+" alt="With SpecMux" width="100%"></td>
   </tr>
 </table>
 
