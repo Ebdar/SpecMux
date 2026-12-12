@@ -17,14 +17,12 @@
 
 <table>
   <tr>
-    <th align="center">Without SpecMux (<code>Direct :8080</code> — 10.0s broken output + ~11s manual retry = ~21s)</th>
+    <th align="center">Without SpecMux (<code>Direct :8080</code> — 10.0s broken output + ~11s retry = ~21s)</th>
     <th align="center">With SpecMux (<code>Proxy :8081</code> — 1.4s abort + instant Auto-Heal = 11.4s working code)</th>
   </tr>
   <tr>
-    <td align="center"><img src="<img width="808" height="640" alt="without" src="<img width="808" height="640" alt="without" src="<img width="808" height="640" alt="without" src="https://github.com/user-attachments/assets/5b0ada5b-7b47-4ef3-a587-b63c02623a9f" />" 
-    </td>
-    <td align="center"><img src="
-" alt="With SpecMux" width="100%"></td>
+    <td align="center"><img src="https://github.com/user-attachments/assets/8b04f32a-0636-4c1c-a457-443eb7c29382" alt="Without SpecMux" width="100%"></td>
+    <td align="center"><img src="ССЫЛКА_НА_ВТОРУЮ_ГИФКУ" alt="With SpecMux" width="100%"></td>
   </tr>
 </table>
 
