@@ -1,4 +1,3 @@
-![Uploading demo_with_small.gif…]()
 # SpecMux
 
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
@@ -22,7 +21,7 @@
     <th align="center">With SpecMux (<code>Proxy :8081</code> — 1.4s abort + instant Auto-Heal = 11.4s working code)</th>
   </tr>
   <tr>
-    <td align="center"><img src="https://github.com/user-attachments/assets/8b04f32a-0636-4c1c-a457-443eb7c29382" alt="Without SpecMux" width="100%"></td>
+    <td align="center"><img src="https://github.com/user-attachments/assets/da8c029d-2103-4c6a-a652-fefd23bcb797" alt="Without SpecMux" width="100%"></td>
     <td align="center"><img src="ССЫЛКА_НА_ВТОРУЮ_ГИФКУ" alt="With SpecMux" width="100%"></td>
   </tr>
 </table>
