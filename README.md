@@ -1,16 +1,16 @@
-\# SpecMux
+# SpecMux
 
 
 
-!\[Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
+![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
 
-!\[License](https://img.shields.io/badge/License-MIT-green)
+![License](https://img.shields.io/badge/License-MIT-green)
 
-!\[OpenAI Compatible](https://img.shields.io/badge/API-OpenAI%20Compatible-blue)
+![OpenAI Compatible](https://img.shields.io/badge/API-OpenAI%20Compatible-blue)
 
 
 
-\*\*Speculative Execution \& KV-Multiplexer Proxy for Local LLM Agents.\*\*
+**Speculative Execution \& KV-Multiplexer Proxy for Local LLM Agents.**
 
 
 
@@ -18,11 +18,11 @@
 
 
 
-!\[SpecMux TUI Dashboard](assets/tui.png)
+![SpecMux TUI Dashboard](assets/tui.png)
 
 
 
-\## Benchmark (RTX 4060 Ti 16GB + 12-Thread CPU, Qwen4-35B-A3B)
+## Benchmark (RTX 4060 Ti 16GB + 12-Thread CPU, Qwen4-35B-A3B)
 
 
 
@@ -30,19 +30,19 @@
 
 | :--- | :---: | :---: | :---: |
 
-| \*\*Live AST Kill-Switch\*\* (aborts syntax error on line 4) | `11.32 s` | `1.41 s` | \*\*8.02x\*\* |
+| **Live AST Kill-Switch** (aborts syntax error on line 4) | `11.32 s` | `1.41 s` | **8.02x** |
 
-| \*\*KV-Mux Deduplication\*\* (4 KB repeated tool output) | `7.52 s` | `4.36 s` | \*\*1.72x\*\* |
+| **KV-Mux Deduplication** (4 KB repeated tool output) | `7.52 s` | `4.36 s` | **1.72x** |
 
 
 
-\## How It Works
+## How It Works
 
 
 
 ```text
 
-\[CLI Agent / IDE] --(:8081)--> \[ SpecMux (Rust CPU Engine) ] --(:8080)--> \[ GPU Inference ]
+[CLI Agent / IDE] --(:8081)--> [ SpecMux (Rust CPU Engine) ] --(:8080)--> [ GPU Inference ]
 
 &#x20;                                |- KV-Mux: prefix stabilization \& duplicate tool compression
 
