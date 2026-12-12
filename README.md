@@ -18,7 +18,7 @@ When a local model writes broken syntax or gets stuck in a repetition loop, stan
 
 | Without SpecMux (`Direct :8080` - 10.0s wasted on broken code) | With SpecMux (`Proxy :8081` - 1.4s abort + instant Auto-Heal) |
 | :---: | :---: |
-| ![Without SpecMux](assets/demo_without.gif) | ![With SpecMux](assets/demo_with.gif) |
+ | ![With SpecMux](assets/demo_with.gif) |
 
 > **Note on the demo above:** In this synthetic test prompt, the user explicitly instructs the model to inject a syntax error on line 4, so the model reproduces it on the first pass and `Auto-Heal` immediately fixes it on regeneration. In real autonomous coding tasks, `Auto-Heal` catches accidental syntax errors or repetition loops mid-stream and recovers cleanly without breaking the agent loop.
 
