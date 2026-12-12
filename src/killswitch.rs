@@ -53,12 +53,12 @@ impl KillSwitch {
         let mut py_parser = Parser::new();
         py_parser
             .set_language(&tree_sitter_python::LANGUAGE.into())
-            .expect("Ошибка загрузки tree-sitter-python");
+            .expect("Failed to load tree-sitter-python");
 
         let mut rust_parser = Parser::new();
         rust_parser
             .set_language(&tree_sitter_rust::LANGUAGE.into())
-            .expect("Ошибка загрузки tree-sitter-rust");
+            .expect("Failed to load tree-sitter-rust");
 
         Self {
             py_parser,
@@ -211,7 +211,7 @@ impl KillSwitch {
 
         if trimmed == "```" {
             self.md_lang = None;
-            return self.check_syntax(lang, &self.md_buf.clone(), "блоке кода", false);
+            return self.check_syntax(lang, &self.md_buf.clone(), "code block", false);
         }
 
         self.md_buf.push_str(line);
@@ -219,7 +219,7 @@ impl KillSwitch {
         self.md_lines += 1;
 
         if self.md_lines >= 3 {
-            if let Some(err) = self.check_syntax(lang, &self.md_buf.clone(), "блоке кода", true) {
+            if let Some(err) = self.check_syntax(lang, &self.md_buf.clone(), "code block", true) {
                 return Some(err);
             }
         }
@@ -236,6 +236,9 @@ impl KillSwitch {
         if code.trim().is_empty() {
             return None;
         }
+        if live_stream && has_unclosed_delimiters(code) {
+            return None;
+        }
         let total_lines = code.lines().count();
         let parser = match lang {
             CodeLang::Python => &mut self.py_parser,
@@ -245,12 +248,11 @@ impl KillSwitch {
         let root = tree.root_node();
         if root.has_error() {
             let err_line = find_first_error_line(root).unwrap_or(1);
-            // В живом потоке игнорируем ошибки на 1-2 последних строках (незакрытый if/def без тела)
-            if live_stream && err_line + 1 >= total_lines {
+            if live_stream && err_line + 2 >= total_lines {
                 return None;
             }
             return Some(format!(
-                "Синтаксическая ошибка ({}) в {} на строке {} — генерация остановлена до завершения",
+                "{} syntax error in {} at line {} - aborted early",
                 lang.label(),
                 context,
                 err_line
@@ -283,11 +285,105 @@ impl KillSwitch {
             let u2 = &chars[c_len - unit_len * 2..c_len - unit_len];
             let u3 = &chars[c_len - unit_len * 3..c_len - unit_len * 2];
             if u1 == u2 && u2 == u3 {
-                return Some("Обнаружено зацикливание генерации (повтор фразы 3 раза)".to_string());
+                return Some("Repetition loop detected (3x repeated phrase)".to_string());
             }
         }
         None
     }
+}
+
+fn has_unclosed_delimiters(code: &str) -> bool {
+    let mut parens: i32 = 0;
+    let mut brackets: i32 = 0;
+    let mut braces: i32 = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut in_triple_single = false;
+    let mut in_triple_double = false;
+    let mut in_comment = false;
+    let chars: Vec<char> = code.chars().collect();
+    let mut i = 0;
+
+    while i < chars.len() {
+        let c = chars[i];
+        if in_comment {
+            if c == '\n' {
+                in_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_triple_double {
+            if i + 2 < chars.len() && chars[i] == '"' && chars[i + 1] == '"' && chars[i + 2] == '"' {
+                in_triple_double = false;
+                i += 3;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if in_triple_single {
+            if i + 2 < chars.len() && chars[i] == '\'' && chars[i + 1] == '\'' && chars[i + 2] == '\'' {
+                in_triple_single = false;
+                i += 3;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if in_double {
+            if c == '\\' {
+                i += 2;
+                continue;
+            }
+            if c == '"' || c == '\n' {
+                in_double = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_single {
+            if c == '\\' {
+                i += 2;
+                continue;
+            }
+            if c == '\'' || c == '\n' {
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+
+        if c == '#' {
+            in_comment = true;
+            i += 1;
+            continue;
+        }
+        if i + 2 < chars.len() && chars[i] == '"' && chars[i + 1] == '"' && chars[i + 2] == '"' {
+            in_triple_double = true;
+            i += 3;
+            continue;
+        }
+        if i + 2 < chars.len() && chars[i] == '\'' && chars[i + 1] == '\'' && chars[i + 2] == '\'' {
+            in_triple_single = true;
+            i += 3;
+            continue;
+        }
+        match c {
+            '"' => in_double = true,
+            '\'' => in_single = true,
+            '(' => parens += 1,
+            ')' => parens -= 1,
+            '[' => brackets += 1,
+            ']' => brackets -= 1,
+            '{' => braces += 1,
+            '}' => braces -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+
+    in_triple_double || in_triple_single || parens > 0 || brackets > 0 || braces > 0
 }
 
 fn find_json_string_start(buf: &str, key: &str) -> Option<usize> {
@@ -306,9 +402,6 @@ fn find_json_string_start(buf: &str, key: &str) -> Option<usize> {
 }
 
 fn find_first_error_line(node: Node) -> Option<usize> {
-    if node.is_error() || node.is_missing() {
-        return Some(node.start_position().row + 1);
-    }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if child.has_error() {
@@ -316,6 +409,9 @@ fn find_first_error_line(node: Node) -> Option<usize> {
                 return Some(line);
             }
         }
+    }
+    if node.is_error() || node.is_missing() {
+        return Some(node.start_position().row + 1);
     }
     None
 }

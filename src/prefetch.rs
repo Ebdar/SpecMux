@@ -2,122 +2,134 @@ use std::{
     collections::HashMap,
     fs,
     path::{Component, Path, PathBuf},
-    sync::RwLock,
+    sync::{Arc, Mutex},
     time::SystemTime,
 };
 
 struct CachedFile {
+    mtime: SystemTime,
     content: String,
-    mtime: Option<SystemTime>,
 }
 
 pub struct FileCache {
-    files: RwLock<HashMap<PathBuf, CachedFile>>,
+    inner: Mutex<HashMap<PathBuf, CachedFile>>,
 }
 
 impl FileCache {
     pub fn new() -> Self {
         Self {
-            files: RwLock::new(HashMap::new()),
+            inner: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Безопасно разрешает путь относительно рабочей папки проекта (запрещает выход через ..)
-    pub fn resolve_safe(workspace: &Path, raw_path: &str) -> Option<PathBuf> {
-        let p = Path::new(raw_path.trim());
-        if p.as_os_str().is_empty() {
-            return None;
+    pub fn read_fast(&self, workspace: &Path, rel_path: &str) -> Result<(String, bool), String> {
+        let full_path = resolve_safe_path(workspace, rel_path)?;
+        let meta = fs::metadata(&full_path).map_err(|e| format!("File not found: {}", e))?;
+        if meta.len() > 2 * 1024 * 1024 {
+            return Err("File exceeds 2 MB cache limit".to_string());
         }
-        for comp in p.components() {
-            if matches!(comp, Component::ParentDir) {
-                return None;
-            }
-        }
-        if p.is_absolute() {
-            Some(p.to_path_buf())
-        } else {
-            Some(workspace.join(p))
-        }
-    }
+        let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
 
-    /// Фоновая предзагрузка файла в RAM во время генерации tool_call на GPU
-    pub fn prefetch_async(self: &std::sync::Arc<Self>, workspace: PathBuf, raw_path: String) {
-        let cache = std::sync::Arc::clone(self);
-        tokio::task::spawn_blocking(move || {
-            let _ = cache.read_fast(&workspace, &raw_path);
-        });
-    }
-
-    /// Чтение из RAM-кэша (если mtime не изменился) или с диска с записью в кэш.
-    /// Возвращает Ok((содержимое, было_ли_попадание_в_RAM)).
-    pub fn read_fast(&self, workspace: &Path, raw_path: &str) -> Result<(String, bool), String> {
-        let full_path = Self::resolve_safe(workspace, raw_path)
-            .ok_or_else(|| "Недопустимый путь к файлу".to_string())?;
-
-        let meta = fs::metadata(&full_path).map_err(|e| format!("Ошибка доступа: {}", e))?;
-        if !meta.is_file() {
-            return Err("Указанный путь не является файлом".to_string());
-        }
-        if meta.len() > 256 * 1024 {
-            return Err("Файл больше 256 КБ — пропускаем RAM-кэш".to_string());
-        }
-
-        let disk_mtime = meta.modified().ok();
-
-        if let Ok(guard) = self.files.read() {
+        if let Ok(guard) = self.inner.lock() {
             if let Some(entry) = guard.get(&full_path) {
-                if entry.mtime == disk_mtime {
+                if entry.mtime == mtime {
                     return Ok((entry.content.clone(), true));
                 }
             }
         }
 
-        let content = fs::read_to_string(&full_path).map_err(|e| format!("Ошибка чтения: {}", e))?;
-        if let Ok(mut guard) = self.files.write() {
-            if guard.len() > 512 {
+        let content = fs::read_to_string(&full_path)
+            .map_err(|e| format!("Failed to read file: {}", e))?;
+
+        if let Ok(mut guard) = self.inner.lock() {
+            if guard.len() > 256 {
                 guard.clear();
             }
             guard.insert(
                 full_path,
                 CachedFile {
+                    mtime,
                     content: content.clone(),
-                    mtime: disk_mtime,
                 },
             );
         }
 
         Ok((content, false))
     }
+
+    pub fn prefetch_async(self: &Arc<Self>, workspace: PathBuf, rel_path: String) {
+        let cache = Arc::clone(self);
+        tokio::spawn(async move {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = cache.read_fast(&workspace, &rel_path);
+            })
+            .await;
+        });
+    }
 }
 
-/// Извлекает завершённое строковое значение поля "path" из неполного JSON-потока
-pub fn extract_completed_path(partial_json: &str) -> Option<String> {
-    let key_pos = partial_json.find("\"path\"")?;
-    let after_key = &partial_json[key_pos + 6..];
-    let colon_pos = after_key.find(':')?;
-    let after_colon = after_key[colon_pos + 1..].trim_start();
-    if !after_colon.starts_with('"') {
+pub fn prefetch_mentioned_paths(cache: &Arc<FileCache>, workspace: &Path, text_chunk: &str) {
+    for raw_tok in text_chunk.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '(' | ')' | '[' | ']' | ',' | ':')) {
+        let tok = raw_tok.trim_matches(|c: char| matches!(c, '.' | ';' | '!' | '?'));
+        if tok.len() < 4 || tok.len() > 90 || tok.contains("..") {
+            continue;
+        }
+        let lower = tok.to_lowercase();
+        let is_code_file = lower.ends_with(".rs")
+            || lower.ends_with(".py")
+            || lower.ends_with(".toml")
+            || lower.ends_with(".json")
+            || lower.ends_with(".sql")
+            || lower.ends_with(".ts")
+            || lower.ends_with(".js")
+            || lower.ends_with(".md");
+        if is_code_file {
+            if let Ok(full) = resolve_safe_path(workspace, tok) {
+                if full.is_file() {
+                    cache.prefetch_async(workspace.to_path_buf(), tok.to_string());
+                }
+            }
+        }
+    }
+}
+
+pub fn extract_completed_path(json_args: &str) -> Option<String> {
+    let key_pos = json_args.find("\"path\"")?;
+    let after_key = key_pos + 6;
+    let colon_rel = json_args[after_key..].find(':')?;
+    let after_colon = after_key + colon_rel + 1;
+    let trimmed = json_args[after_colon..].trim_start();
+    if !trimmed.starts_with('"') {
         return None;
     }
-
+    let val_slice = &trimmed[1..];
     let mut out = String::new();
-    let mut chars = after_colon[1..].chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            match chars.next()? {
-                '"' => out.push('"'),
-                '\\' => out.push('\\'),
-                '/' => out.push('/'),
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                other => out.push(other),
-            }
+    let mut escaped = false;
+    for ch in val_slice.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
         } else if ch == '"' {
-            return Some(out);
+            return if out.is_empty() { None } else { Some(out) };
         } else {
             out.push(ch);
         }
     }
     None
+}
+
+fn resolve_safe_path(workspace: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    let p = Path::new(rel_path);
+    for comp in p.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err("Parent directory traversal is forbidden".to_string());
+        }
+    }
+    Ok(if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        workspace.join(p)
+    })
 }

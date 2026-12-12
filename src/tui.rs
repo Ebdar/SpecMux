@@ -1,6 +1,6 @@
 use crate::metrics::Metrics;
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEventKind},
+    event::{self, Event, KeyCode},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -9,7 +9,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, Paragraph},
+    widgets::{Block, Borders, Paragraph, Wrap},
     Terminal,
 };
 use std::{
@@ -26,175 +26,142 @@ pub fn spawn_tui(
     shutdown_tx: oneshot::Sender<()>,
 ) {
     std::thread::spawn(move || {
-        let _ = run_tui_loop(metrics, listen_addr, target_base);
-        let _ = shutdown_tx.send(());
-    });
-}
+        if enable_raw_mode().is_err() {
+            let _ = shutdown_tx.send(());
+            return;
+        }
+        let mut stdout = io::stdout();
+        if execute!(stdout, EnterAlternateScreen).is_err() {
+            let _ = disable_raw_mode();
+            let _ = shutdown_tx.send(());
+            return;
+        }
+        let backend = CrosstermBackend::new(stdout);
+        let Ok(mut terminal) = Terminal::new(backend) else {
+            let _ = disable_raw_mode();
+            let _ = shutdown_tx.send(());
+            return;
+        };
 
-fn run_tui_loop(
-    metrics: Arc<Metrics>,
-    listen_addr: String,
-    target_base: String,
-) -> io::Result<()> {
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
+        loop {
+            let _ = terminal.draw(|f| {
+                let area = f.area();
+                let chunks = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([
+                        Constraint::Length(3),
+                        Constraint::Length(10),
+                        Constraint::Min(6),
+                        Constraint::Length(1),
+                    ])
+                    .split(area);
 
-    loop {
-        terminal.draw(|f| {
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .margin(1)
-                .constraints([
-                    Constraint::Length(3),
-                    Constraint::Length(9),
-                    Constraint::Min(6),
-                    Constraint::Length(2),
+                let busy = metrics.gpu_busy.load(Ordering::Relaxed);
+                let status_span = if busy {
+                    Span::styled(
+                        " [LIVE / GPU BUSY] ",
+                        Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD),
+                    )
+                } else {
+                    Span::styled(
+                        " [LIVE / IDLE] ",
+                        Style::default().fg(Color::Black).bg(Color::Green).add_modifier(Modifier::BOLD),
+                    )
+                };
+
+                let header = Paragraph::new(Line::from(vec![
+                    Span::styled("SpecMux v1.1", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                    Span::raw(format!(" | http://{} -> {} | ", listen_addr, target_base)),
+                    status_span,
+                ]))
+                .block(Block::default().borders(Borders::ALL).title(" Rust CPU+GPU Co-Processor Proxy "));
+                f.render_widget(header, chunks[0]);
+
+                let mid = Layout::default()
+                    .direction(Direction::Horizontal)
+                    .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+                    .split(chunks[1]);
+
+                let reqs = metrics.requests.load(Ordering::Relaxed);
+                let kv = metrics.kv_deduped.load(Ordering::Relaxed);
+                let ks = metrics.killswitch_aborts.load(Ordering::Relaxed);
+                let lb = metrics.loop_breaks.load(Ordering::Relaxed);
+                let ram = metrics.ram_hits.load(Ordering::Relaxed) + metrics.exact_cache_hits.load(Ordering::Relaxed);
+                let wu = metrics.moe_warmups.load(Ordering::Relaxed);
+                let rmap = metrics.repo_map_injects.load(Ordering::Relaxed);
+
+                let stats_left = Paragraph::new(vec![
+                    Line::from(format!("Requests processed:       {}", reqs)),
+                    Line::from(format!("KV-Mux / Ctx-Guard:       {}", kv)),
+                    Line::from(format!("AST Kill-Switch aborts:   {}", ks)),
+                    Line::from(format!("Loop-Breaker catches:     {}", lb)),
+                    Line::from(format!("RAM / Exact cache hits:   {}", ram)),
+                    Line::from(format!("Repo-Map / MoE-Warmup:    {} / {}", rmap, wu)),
                 ])
-                .split(f.area());
-
-            let busy = metrics.gpu_busy.load(Ordering::Relaxed);
-            let status_span = if busy {
-                Span::styled(
-                    " [GPU GENERATING] ",
-                    Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(Modifier::BOLD),
-                )
-            } else {
-                Span::styled(
-                    " [LIVE / IDLE] ",
-                    Style::default().fg(Color::Black).bg(Color::Green).add_modifier(Modifier::BOLD),
-                )
-            };
-
-            let header = Paragraph::new(Line::from(vec![
-                Span::styled(
-                    " SpecMux v1.0 ",
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(format!("| http://{} -> {} | ", listen_addr, target_base)),
-                status_span,
-            ]))
-            .block(Block::default().borders(Borders::ALL).title(" Rust CPU+GPU Acceleration Proxy "));
-            f.render_widget(header, chunks[0]);
-
-            let mid_cols = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-                .split(chunks[1]);
-
-            let reqs = metrics.requests.load(Ordering::Relaxed);
-            let dedup = metrics.kv_deduped.load(Ordering::Relaxed);
-            let aborts = metrics.killswitch_aborts.load(Ordering::Relaxed);
-            let ram_hits = metrics.ram_hits.load(Ordering::Relaxed);
-            let warmups = metrics.moe_warmups.load(Ordering::Relaxed);
-
-            let left_lines = vec![
-                Line::from(vec![
-                    Span::raw("  Запросов обработано:      "),
-                    Span::styled(reqs.to_string(), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
-                ]),
-                Line::from(vec![
-                    Span::raw("  KV-Mux сжато дублей:      "),
-                    Span::styled(dedup.to_string(), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                ]),
-                Line::from(vec![
-                    Span::raw("  AST Kill-Switch обрывов:  "),
-                    Span::styled(aborts.to_string(), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
-                ]),
-                Line::from(vec![
-                    Span::raw("  RAM-Prefetch попаданий:   "),
-                    Span::styled(ram_hits.to_string(), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
-                ]),
-                Line::from(vec![
-                    Span::raw("  MoE-Warmup прогревов:     "),
-                    Span::styled(warmups.to_string(), Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
-                ]),
-            ];
-            let left_card = Paragraph::new(left_lines)
                 .block(Block::default().borders(Borders::ALL).title(" CPU Workers Stats "));
-            f.render_widget(left_card, mid_cols[0]);
+                f.render_widget(stats_left, mid[0]);
 
-            let saved_sec = metrics.saved_ms.load(Ordering::Relaxed) as f64 / 1000.0;
-            let saved_kb = metrics.kv_saved_chars.load(Ordering::Relaxed) as f64 / 1024.0;
+                let saved_s = metrics.saved_ms.load(Ordering::Relaxed) as f64 / 1000.0;
+                let saved_kb = metrics.kv_saved_chars.load(Ordering::Relaxed) as f64 / 1024.0;
 
-            let right_lines = vec![
-                Line::from(vec![
-                    Span::raw("  Сэкономлено времени GPU:  "),
-                    Span::styled(
-                        format!("{:.2} сек", saved_sec),
-                        Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
-                    ),
-                ]),
-                Line::from(vec![
-                    Span::raw("  Сжато контекста (KV-Mux): "),
-                    Span::styled(
-                        format!("{:.1} КБ", saved_kb),
-                        Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-                    ),
-                ]),
-                Line::from(""),
-                Line::from(Span::styled(
-                    "  Активные модули CPU:",
-                    Style::default().fg(Color::Gray),
-                )),
-                Line::from(Span::styled(
-                    "  ✓ Tree-Sitter (Py/Rs)  ✓ RAM-Cache  ✓ MoE-Warmup",
-                    Style::default().fg(Color::Green),
-                )),
-            ];
-            let right_card = Paragraph::new(right_lines)
+                let stats_right = Paragraph::new(vec![
+                    Line::from(vec![
+                        Span::raw("Saved GPU compute time:   "),
+                        Span::styled(format!("{:.2} s", saved_s), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+                    ]),
+                    Line::from(vec![
+                        Span::raw("Context compressed:       "),
+                        Span::styled(format!("{:.1} KB", saved_kb), Style::default().fg(Color::Cyan)),
+                    ]),
+                    Line::from(""),
+                    Line::from("Active CPU engines:"),
+                    Line::from(Span::styled(
+                        "✓ AST-KillSwitch  ✓ Context-Guard  ✓ Loop-Breaker",
+                        Style::default().fg(Color::Green),
+                    )),
+                    Line::from(Span::styled(
+                        "✓ Live-RepoMap    ✓ Exact-Cache    ✓ MoE-Warmup",
+                        Style::default().fg(Color::Green),
+                    )),
+                ])
                 .block(Block::default().borders(Borders::ALL).title(" Acceleration Impact "));
-            f.render_widget(right_card, mid_cols[1]);
+                f.render_widget(stats_right, mid[1]);
 
-            let items: Vec<ListItem> = metrics
-                .recent_events()
-                .into_iter()
-                .map(|ev| {
-                    let color = if ev.contains("[Kill-Switch]") {
-                        Color::Yellow
-                    } else if ev.contains("[RAM-Prefetch]") {
-                        Color::Green
-                    } else if ev.contains("[KV-Mux]") {
-                        Color::Cyan
-                    } else if ev.contains("[MoE-Warmup]") {
-                        Color::Magenta
-                    } else {
-                        Color::Gray
-                    };
-                    ListItem::new(Line::from(Span::styled(format!(" {}", ev), Style::default().fg(color))))
-                })
-                .collect();
+                let log_lines: Vec<Line> = metrics
+                    .get_logs()
+                    .into_iter()
+                    .map(|l| Line::from(l))
+                    .collect();
+                let feed = Paragraph::new(log_lines)
+                    .wrap(Wrap { trim: true })
+                    .block(Block::default().borders(Borders::ALL).title(" Live CPU Worker Feed "));
+                f.render_widget(feed, chunks[2]);
 
-            let feed = List::new(items)
-                .block(Block::default().borders(Borders::ALL).title(" Live CPU Worker Feed "));
-            f.render_widget(feed, chunks[2]);
+                let footer = Paragraph::new(Line::from(vec![
+                    Span::styled("[q]", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                    Span::raw(" Quit   "),
+                    Span::styled("[r]", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                    Span::raw(" Reset stats   |   JSON API: http://"),
+                    Span::raw(&listen_addr),
+                    Span::raw("/v1/specmux/stats"),
+                ]));
+                f.render_widget(footer, chunks[3]);
+            });
 
-            let footer = Paragraph::new(Line::from(vec![
-                Span::styled(" [q] ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::raw("Выход   "),
-                Span::styled("[r] ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::raw("Сброс счётчиков   |   JSON API: http://127.0.0.1:8081/v1/specmux/stats"),
-            ]));
-            f.render_widget(footer, chunks[3]);
-        })?;
-
-        if event::poll(Duration::from_millis(200))? {
-            if let Event::Key(key) = event::read()? {
-                if key.kind == KeyEventKind::Press {
+            if event::poll(Duration::from_millis(120)).unwrap_or(false) {
+                if let Ok(Event::Key(key)) = event::read() {
                     match key.code {
-                        KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc => break,
+                        KeyCode::Char('q') | KeyCode::Char('Q') => break,
                         KeyCode::Char('r') | KeyCode::Char('R') => metrics.reset(),
                         _ => {}
                     }
                 }
             }
         }
-    }
 
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
-    Ok(())
+        let _ = disable_raw_mode();
+        let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen);
+        let _ = terminal.show_cursor();
+        let _ = shutdown_tx.send(());
+    });
 }
