@@ -22,7 +22,7 @@
   </tr>
   <tr>
     <td align="center"><img src="https://github.com/user-attachments/assets/da8c029d-2103-4c6a-a652-fefd23bcb797" alt="Without SpecMux" width="100%"></td>
-    <td align="center"><img src="ССЫЛКА_НА_ВТОРУЮ_ГИФКУ" alt="With SpecMux" width="100%"></td>
+    <td align="center"><img src="https://github.com/user-attachments/assets/23bb966e-6d9d-48aa-8e4c-fc1949a38356" alt="With SpecMux" width="100%"></td>
   </tr>
 </table>
 
