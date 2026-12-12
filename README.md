@@ -1,3 +1,4 @@
+<img width="808" height="640" alt="without" src="https://github.com/user-attachments/assets/cfba5768-8c44-4245-bef3-dab069f00ec6" />
 # SpecMux
 
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
